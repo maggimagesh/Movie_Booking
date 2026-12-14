@@ -297,7 +297,10 @@ function analyseTicketnewListing({ venueName, text, dateInStrip, requestedIso, m
     return { ...base, onSale: false, note: 'no shows listed at this cinema for this date yet' };
   }
 
-  const lines = main.split('\n').map((l) => l.trim()).filter(Boolean);
+  // Lines with no letter or digit (a stray "\" or "-") are layout, not
+  // content. Dropping them keeps a movie's title and its rating line next to
+  // each other, which is how a movie card is recognised below.
+  const lines = main.split('\n').map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l));
   if (!lines.some((l) => TN_TIME.test(l))) {
     return { ok: false, reason: `${site} page shows neither showtimes nor a "no shows" notice` };
   }
@@ -347,12 +350,24 @@ function analyseTicketnewListing({ venueName, text, dateInStrip, requestedIso, m
 // Firecrawl (FIRECRAWL_API_KEY) fetches the page from its own servers and
 // returns markdown. These turn that markdown into what the readers above need.
 
+// A link or image target, allowing one level of brackets inside it: District
+// poster addresses can hold "(1)", and stopping at that ")" left half the
+// address behind as a text line.
+const MD_TARGET = String.raw`\((?:[^()\n]|\([^()\n]*\))*\)`;
+const MD_IMAGE = new RegExp(String.raw`!\[[^\]]*\]` + MD_TARGET, 'g');
+const MD_LINK = new RegExp(String.raw`\[([^\]]*)\]` + MD_TARGET, 'g');
+
 /** Markdown -> the plain lines a browser's innerText would show. */
 export function markdownToText(md) {
   return String(md || '')
-    .replace(/\\\\\n/g, '\n')                 // "\\" line continuations
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')       // images
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')    // links -> their text
+    // Line breaks inside a link. Firecrawl writes these as a markdown hard
+    // break, one backslash before the new line ("Doomsday\" then
+    // "UA13+ | Tamil"). Two backslashes are accepted too. Missing the
+    // one-backslash form left a "\" line between a movie's title and its
+    // rating, so no movie card was ever recognised on a live page.
+    .replace(/\\{1,2}[ \t]*(?=\r?\n)/g, '')
+    .replace(MD_IMAGE, '')                       // images
+    .replace(MD_LINK, '$1')                      // links -> their text
     .replace(/\\([|\\_*\[\]()#.!-])/g, '$1')  // markdown escapes
     .replace(/^[ \t]*[-*+][ \t]+/gm, '')         // list bullets
     .replace(/^#+[ \t]*/gm, '')                   // heading marks
