@@ -3,7 +3,8 @@
 import fs from 'fs';
 import assert from 'assert/strict';
 import {
-  analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown, titleMatches
+  analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown, titleMatches,
+  markdownToText
 } from '../extract.js';
 import { parseTheatreLinks, parseWatchDates, urlDate, movieKey } from '../config.js';
 
@@ -118,6 +119,62 @@ t('District: "No show found" on a date outside the strip is not open', () => {
     'Vettri Theatres RGB Laser, Chrompet, Chennai — Showtimes & Movie Tickets | District');
   assert.equal(r.ok, true); assert.equal(r.onSale, false);
   assert.match(r.note, /no shows/);
+});
+
+const VETTRI_TITLE = 'Vettri Theatres RGB Laser, Chrompet, Chennai — Showtimes & Movie Tickets | District';
+
+// Firecrawl ends each line inside a movie card with ONE backslash. The older
+// fixtures above were saved with two, which hid that the live format was
+// never recognised: on 14 Dec 2026 Vettri listed 15 Doomsday shows and the
+// checker said "not this movie".
+t('District: Vettri on 14 Dec 2026, Doomsday open, as Firecrawl really returns it', () => {
+  const md = fx('district-vettri-20261217-open.md');
+  assert.match(md, /Avengers: Doomsday\\\n/);              // the live one-backslash form
+  const r = analyseDistrictMarkdown(md, '2026-12-17', 'Avengers: doomsday', VETTRI_TITLE);
+  assert.equal(r.ok, true); assert.equal(r.onSale, true);
+  assert.equal(r.venueName, 'Vettri Theatres RGB Laser, Chrompet, Chennai');
+  assert.equal(r.formats.length, 1);
+  assert.equal(r.formats[0].name, 'Avengers: Doomsday');
+  assert.equal(r.formats[0].language, 'Tamil, English');
+  assert.equal(r.formats[0].times.length, 15);
+  assert.deepEqual(r.formats[0].times.slice(0, 3), ['06:00 AM', '06:05 AM', '09:40 AM']);
+  assert.equal(r.formats[0].times.at(-1), '11:50 PM');
+});
+
+t('District: any spelling of the name finds it; other films stay separate', () => {
+  const md = fx('district-vettri-20261217-open.md');
+  for (const name of ['avengers doomsday', 'AVENGERS: DOOMSDAY', 'Doomsday', ' avengers  -  doomsday ']) {
+    assert.equal(analyseDistrictMarkdown(md, '2026-12-17', name, VETTRI_TITLE).onSale, true, name);
+  }
+  const dune = analyseDistrictMarkdown(md, '2026-12-17', 'dune', VETTRI_TITLE);
+  assert.equal(dune.onSale, true);
+  assert.deepEqual(dune.formats[0].times, ['08:30 PM']);
+  const other = analyseDistrictMarkdown(md, '2026-12-17', 'ramayana', VETTRI_TITLE);
+  assert.equal(other.onSale, false);
+  assert.match(other.note, /not this movie/);
+});
+
+t('District: the open Vettri page asked about another date is not open', () => {
+  const r = analyseDistrictMarkdown(fx('district-vettri-20261217-open.md'), '2026-12-25', 'doomsday', VETTRI_TITLE);
+  assert.equal(r.onSale, false);
+  assert.match(r.note, /date strip/);
+});
+
+t('TicketNew: one-backslash line breaks are read too', () => {
+  const md = fx('tn-kamala-20261217.md')
+    .replace(/\\\\\n/g, '\\\n')
+    .replace(/No tickets are available\s*\n\s*\n\s*for this show/g, '');
+  assert.doesNotMatch(md, /\\\\\n/);
+  const r = analyseTicketnewMarkdown(md, '2026-12-17', 'Avengers: doomsday');
+  assert.equal(r.onSale, true);
+  assert.equal(r.formats[0].name, 'Avengers: Doomsday');
+});
+
+t('Markdown: line-break backslashes and poster links leave no stray lines', () => {
+  const text = markdownToText(fx('district-vettri-20261217-open.md'));
+  assert.doesNotMatch(text, /\\\s*\n/);
+  assert.doesNotMatch(text, /width=128/);
+  assert.match(text, /Avengers: Doomsday\n+UA13\+ \| Tamil, English/);
 });
 
 t('District: date missing from the strip is not open even with shows', () => {
